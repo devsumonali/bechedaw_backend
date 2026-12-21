@@ -1,0 +1,36 @@
+import type { Request, Response } from "express";
+import { getMongoDatabase } from "../config/database.ts";
+
+const resourceMap: Record<string, string> = { users: "users", sellers: "users", listings: "products", categories: "categories", orders: "orders", transactions: "transactions", reviews: "reviews" };
+
+export async function getAdminDashboard(_request: Request, response: Response) {
+  try {
+    const database = await getMongoDatabase();
+    if (!database) return response.status(503).json({ success: false, message: "MongoDB is not configured." });
+    const names = ["users", "products", "categories", "orders", "transactions", "reviews"];
+    const counts = await Promise.all(names.map(async (name) => [name, await database.collection(name).countDocuments()] as const));
+    const recentUsers = await database.collection("users").find({}, { projection: { name: 1, email: 1, role: 1, sellerStatus: 1, createdAt: 1 } }).sort({ createdAt: -1 }).limit(6).toArray();
+    const pendingSellers = await database.collection("users").countDocuments({ role: "seller", sellerStatus: "pending" });
+    const pendingListings = await database.collection("products").countDocuments({ status: { $in: ["pending", "review"] } });
+    response.json({ success: true, data: { counts: Object.fromEntries(counts), pendingSellers, pendingListings, recentUsers } });
+  } catch (error) {
+    console.error("Unable to load admin dashboard", error);
+    response.status(500).json({ success: false, message: "Unable to load the admin dashboard." });
+  }
+}
+
+export async function getAdminResource(request: Request, response: Response) {
+  try {
+    const database = await getMongoDatabase();
+    const resource = String(request.params.resource);
+    const collectionName = resourceMap[resource];
+    if (!database) return response.status(503).json({ success: false, message: "MongoDB is not configured." });
+    if (!collectionName) return response.status(404).json({ success: false, message: "Admin section not found." });
+    const filter = resource === "sellers" ? { role: "seller" } : {};
+    const data = await database.collection(collectionName).find(filter).sort({ createdAt: -1 }).limit(100).toArray();
+    response.json({ success: true, data });
+  } catch (error) {
+    console.error("Unable to load admin records", error);
+    response.status(500).json({ success: false, message: "Unable to load this admin section." });
+  }
+}
