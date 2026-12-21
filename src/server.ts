@@ -34,6 +34,7 @@ app.get("/api/health", (_request, response) => {
   }
 });
 
+app.use("/api/auth", authRouter);
 app.all("/api/auth/{*splat}", async (request, response, next) => {
   try {
     const auth = await getAuth();
@@ -45,7 +46,6 @@ app.all("/api/auth/{*splat}", async (request, response, next) => {
 });
 
 app.use("/api", catalogRouter);
-app.use("/api/auth", authRouter);
 app.use("/api/admin", adminRouter);
 
 const errorHandler: ErrorRequestHandler = (error, _request, response, _next) => {
