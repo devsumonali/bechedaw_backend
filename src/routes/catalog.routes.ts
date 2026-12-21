@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { categories, products } from "../data/catalog.ts";
+import { categories, products, testimonials } from "../data/catalog.ts";
 
 export const catalogRouter = Router();
 
@@ -10,6 +10,7 @@ catalogRouter.get("/home", (_request: Request, response: Response) => {
       data: {
         categories,
         featuredProducts: products,
+        testimonials,
         stats: { verifiedItems: 12400, categoryCount: categories.length },
       },
     });
