@@ -1,4 +1,5 @@
-import { MongoClient, type Document } from "mongodb";
+import type { Document } from "mongodb";
+import { getMongoDatabase } from "../config/database.ts";
 import { categories as sampleCategories, products as sampleProducts, testimonials as sampleTestimonials, type Product } from "../data/catalog.ts";
 
 type CatalogProduct = Document & {
@@ -22,16 +23,6 @@ type CatalogProduct = Document & {
   featured?: boolean;
 };
 
-let clientPromise: Promise<MongoClient> | undefined;
-
-async function getDatabase() {
-  const uri = process.env.MONGODB_URI;
-  if (!uri) return null;
-  clientPromise ??= new MongoClient(uri).connect();
-  const client = await clientPromise;
-  return client.db(process.env.MONGODB_DB || undefined);
-}
-
 function asProduct(document: CatalogProduct): Product {
   const condition = String(document.condition ?? "Good").replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
   const category = typeof document.categoryName === "string" ? document.categoryName : typeof document.category === "string" ? document.category : "Other";
@@ -52,7 +43,7 @@ function asProduct(document: CatalogProduct): Product {
 }
 
 async function getDatabaseProducts(options: { featuredOnly?: boolean; search?: string; category?: string; limit?: number } = {}) {
-  const database = await getDatabase();
+  const database = await getMongoDatabase();
   if (!database) return null;
   const pipeline: Document[] = [
     { $match: { status: { $in: ["active", "approved"] }, ...(options.featuredOnly ? { isFeatured: true } : {}) } },
@@ -75,7 +66,7 @@ async function getDatabaseProducts(options: { featuredOnly?: boolean; search?: s
 
 export async function getHomeCatalog() {
   const [database, featuredProducts] = await Promise.all([
-    getDatabase(),
+    getMongoDatabase(),
     getDatabaseProducts({ featuredOnly: true, limit: 8 }),
   ]);
   if (!database) return { categories: sampleCategories, featuredProducts: sampleProducts, testimonials: sampleTestimonials };
