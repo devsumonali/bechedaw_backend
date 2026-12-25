@@ -37,14 +37,40 @@ export async function getAdminResource(request: Request, response: Response) {
     const collectionName = resourceMap[resource];
     if (!database) return response.status(503).json({ success: false, message: "MongoDB is not configured." });
     if (!collectionName) return response.status(404).json({ success: false, message: "Admin section not found." });
-    const query = str(request.query.q, 100);
+    const query = str(request.query.q ?? request.query.search ?? request.query.keywords, 100);
     const filter: Document = resource === "sellers" ? { role: "seller" } : {};
-    if (resource === "sellers" && request.query.status) filter.sellerStatus = str(request.query.status, 30);
-    if (resource === "applications" && request.query.status) filter.status = str(request.query.status, 30);
-    if (["users", "sellers"].includes(resource) && query) filter.$or = [{ name: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } }, { email: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } }];
-    if (resource === "listings" && request.query.status) filter.status = str(request.query.status, 30);
-    const data = await database.collection<any>(collectionName).find(filter).sort({ createdAt: -1 }).limit(100).toArray();
-    response.json({ success: true, data });
+    const status = str(request.query.status, 30).toLowerCase();
+    if (status && resource === "users") {
+      if (status === "banned") filter.isBanned = true;
+      if (status === "active") filter.isBanned = { $ne: true };
+    } else if (status && resource === "sellers") filter.sellerStatus = status;
+    else if (status && resource === "categories") {
+      if (status === "active") filter.isActive = true;
+      if (status === "inactive") filter.isActive = false;
+    } else if (status && ["applications", "listings", "orders", "transactions"].includes(resource)) filter.status = status;
+    if (resource === "users" && request.query.role) filter.role = str(request.query.role, 30);
+    if (resource === "users" && request.query.banned === "true") filter.isBanned = true;
+    if (resource === "users" && request.query.banned === "false") filter.isBanned = { $ne: true };
+    const searchFields: Record<string, string[]> = {
+      users: ["name", "email"], sellers: ["name", "email", "businessName"],
+      applications: ["businessName", "businessDescription", "userName", "email"],
+      listings: ["title", "description", "location"], categories: ["name", "description"],
+      orders: ["listingTitle", "buyerName", "sellerName", "shippingAddress"],
+      transactions: ["transactionId", "orderId", "userName", "email"],
+      reviews: ["reviewerName", "comment", "listingTitle"],
+    };
+    if (query && searchFields[resource]) {
+      const regex = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      filter.$or = searchFields[resource].map((field) => ({ [field]: { $regex: regex, $options: "i" } }));
+    }
+    const page = Math.max(1, Math.floor(Number(request.query.page) || 1));
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(request.query.limit) || 100)));
+    const total = await database.collection<any>(collectionName).countDocuments(filter);
+    const sort = str(request.query.sort, 20);
+    const data = await database.collection<any>(collectionName).find(filter)
+      .sort(sort === "oldest" ? { createdAt: 1 } : { createdAt: -1 })
+      .skip((page - 1) * limit).limit(limit).toArray();
+    response.json({ success: true, data, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
   } catch (error) {
     console.error("Unable to load admin records", error);
     response.status(500).json({ success: false, message: "Unable to load this admin section." });
