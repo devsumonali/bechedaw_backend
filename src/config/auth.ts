@@ -20,18 +20,25 @@ async function createAuth() {
             sendResetPassword: async ({ user, url }) => {
                 const apiKey = process.env.RESEND_API_KEY?.trim();
                 const from = process.env.RESEND_FROM_EMAIL?.trim();
-                if (!apiKey || !from) throw new Error("Password reset email is not configured. Add RESEND_API_KEY and RESEND_FROM_EMAIL.");
-                const result = await fetch("https://api.resend.com/emails", {
-                    method: "POST",
-                    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+                if (!apiKey || !from)
+                    throw new Error(
+                        'Password reset email is not configured. Add RESEND_API_KEY and RESEND_FROM_EMAIL.',
+                    );
+                const result = await fetch('https://api.resend.com/emails', {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${apiKey}`,
+                        'Content-Type': 'application/json',
+                    },
                     body: JSON.stringify({
                         from,
                         to: [user.email],
-                        subject: "Reset your Bechedaw password",
+                        subject: 'Reset your Bechedaw password',
                         html: `<p>Use the secure link below to reset your password. It expires soon.</p><p><a href="${url}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
                     }),
                 });
-                if (!result.ok) throw new Error(`Password reset email provider returned ${result.status}.`);
+                if (!result.ok)
+                    throw new Error(`Password reset email provider returned ${result.status}.`);
             },
         },
         user: {

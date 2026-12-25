@@ -1,3 +1,3 @@
-import { requireRoles } from "./require-user.ts";
+import { requireRoles } from './require-user.ts';
 
-export const requireAdmin = requireRoles("admin");
+export const requireAdmin = requireRoles('admin');
