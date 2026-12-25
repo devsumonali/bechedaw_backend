@@ -12,6 +12,7 @@ import {
     getListings,
     getMyReviews,
     getNotifications,
+    markNotificationsRead,
     getOrders,
     getProfile,
     getSellerApplication,
@@ -34,6 +35,7 @@ marketplaceRouter.get('/listings/:id', getListingDetails);
 marketplaceRouter.get('/dashboard/profile', requireUser, getProfile);
 marketplaceRouter.patch('/dashboard/profile', requireUser, updateProfile);
 marketplaceRouter.get('/dashboard/notifications', requireUser, getNotifications);
+marketplaceRouter.patch('/dashboard/notifications/read', requireUser, markNotificationsRead);
 marketplaceRouter.get('/dashboard/buyer', requireRoles('buyer', 'seller'), getBuyerDashboard);
 marketplaceRouter.get('/dashboard/seller', requireApprovedSeller, getSellerDashboard);
 

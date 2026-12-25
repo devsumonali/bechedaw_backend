@@ -185,6 +185,16 @@ export async function createOrder(request: Request, response: Response) {
     const listing = await database.collection<any>("listings").findOne({ _id: listingId, status: { $in: listingStatuses } });
     if (!listing) return response.status(404).json({ success: false, message: "This listing is no longer available." });
     if (listing.sellerId === user._id) return response.status(400).json({ success: false, message: "You cannot buy your own listing." });
+    if (listing.reservedOrderId) {
+      const oldOrder = await database.collection<any>("orders").findOne({ _id: listing.reservedOrderId });
+      const isStale = !oldOrder || oldOrder.paymentStatus !== "unpaid" || !oldOrder.createdAt || new Date(oldOrder.createdAt).getTime() < Date.now() - 20 * 60 * 1000;
+      if (!isStale) return response.status(409).json({ success: false, message: "This listing is already in another buyer’s checkout. Try again shortly." });
+      if (oldOrder?.paymentStatus === "unpaid") {
+        await database.collection<any>("orders").updateOne({ _id: oldOrder._id, paymentStatus: "unpaid" }, { $set: { status: "cancelled", paymentStatus: "expired", updatedAt: new Date() } });
+        await database.collection<any>("payments").updateMany({ orderId: oldOrder._id, status: "pending" }, { $set: { status: "expired", updatedAt: new Date() } });
+      }
+      await database.collection<any>("listings").updateOne({ _id: listingId, reservedOrderId: listing.reservedOrderId }, { $unset: { reservedOrderId: "" } });
+    }
     const shippingAddress = text(request.body?.shippingAddress, 500);
     if (shippingAddress.length < 10) return response.status(400).json({ success: false, message: "Enter a complete delivery address." });
     const orderId = randomUUID(); const now = new Date();
@@ -205,12 +215,15 @@ export async function updateOrderStatus(request: Request, response: Response) {
     if (!order) return response.status(404).json({ success: false, message: "Order not found." });
     if (request.path.endsWith("/deliver")) {
       if (order.buyerId !== user._id || order.status !== "shipped") return response.status(403).json({ success: false, message: "Only the buyer can confirm delivery after shipment." });
-      await database.collection<any>("orders").updateOne({ _id: id }, { $set: { status: "delivered", updatedAt: new Date() } });
+      await database.collection<any>("orders").updateOne({ _id: id, status: "shipped" }, { $set: { status: "delivered", deliveredAt: new Date(), updatedAt: new Date() } });
+      await database.collection<any>("payments").updateOne({ orderId: id, status: "paid" }, { $set: { settlementStatus: "ready_for_payout", deliveredAt: new Date(), updatedAt: new Date() } });
+      await database.collection<any>("notifications").insertOne({ _id: randomUUID(), userId: order.sellerId, type: "order_delivered", title: "Order delivery confirmed", message: "The buyer confirmed delivery. This order is ready for settlement.", createdAt: new Date(), read: false });
       return response.json({ success: true, status: "delivered" });
     }
     if (order.sellerId !== user._id || order.paymentStatus !== "paid" || !["confirmed", "pending"].includes(String(order.status))) return response.status(403).json({ success: false, message: "This order cannot be shipped by this account." });
     if (nextStatus !== "shipped") return response.status(400).json({ success: false, message: "Seller can mark a paid order as shipped." });
-    await database.collection<any>("orders").updateOne({ _id: id }, { $set: { status: "shipped", shippedAt: new Date(), updatedAt: new Date() } });
+    await database.collection<any>("orders").updateOne({ _id: id, status: order.status }, { $set: { status: "shipped", shippedAt: new Date(), updatedAt: new Date() } });
+    await database.collection<any>("notifications").insertOne({ _id: randomUUID(), userId: order.buyerId, type: "order_shipped", title: "Your order has shipped", message: "The seller marked your paid order as shipped. Confirm delivery after it arrives.", createdAt: new Date(), read: false });
     response.json({ success: true, status: "shipped" });
   } catch (error) { return fail(response, error, "Unable to update order"); }
 }
@@ -316,11 +329,11 @@ export async function submitSellerApplication(request: Request, response: Respon
     const user = currentUser(response); const database = await getMongoDatabase();
     if (!database) return response.status(503).json({ success: false, message: "The marketplace database is not connected." });
     if (user.role === "seller" && user.sellerStatus === "approved") return response.status(409).json({ success: false, message: "This account is already an approved seller." });
-    const businessName = text(request.body?.businessName, 120); const businessDescription = text(request.body?.businessDescription, 1500); const nidOrDocument = text(request.body?.nidOrDocument, 3_000_000);
-    if (businessName.length < 2 || businessDescription.length < 30 || !/^data:application\/(pdf)|^data:image\/(png|jpe?g|webp);base64,/i.test(nidOrDocument)) return response.status(400).json({ success: false, message: "Provide a store name, a description of at least 30 characters, and a PDF or image document." });
+    const businessName = text(request.body?.businessName, 120); const businessDescription = text(request.body?.businessDescription, 1500); const payoutMethod = text(request.body?.payoutMethod, 120); const nidOrDocument = text(request.body?.nidOrDocument, 3_000_000);
+    if (businessName.length < 2 || businessDescription.length < 30 || payoutMethod.length < 4 || !/^data:application\/(pdf)|^data:image\/(png|jpe?g|webp);base64,/i.test(nidOrDocument)) return response.status(400).json({ success: false, message: "Provide a store name, a 30-character description, a payout method, and a PDF or image identity document." });
     const existing = await database.collection<any>("sellerApplications").findOne({ userId: user._id, status: "pending" });
     if (existing) return response.status(409).json({ success: false, message: "You already have an application awaiting review." });
-    const data = { _id: randomUUID(), userId: user._id, businessName, businessDescription, nidOrDocument, status: "pending", createdAt: new Date() };
+    const data = { _id: randomUUID(), userId: user._id, businessName, businessDescription, payoutMethod, nidOrDocument, status: "pending", createdAt: new Date() };
     await database.collection<any>("sellerApplications").insertOne(data);
     await database.collection<any>("users").updateOne({ _id: user._id }, { $set: { sellerStatus: "pending", updatedAt: new Date() } });
     response.status(201).json({ success: true, data: { ...data, nidOrDocument: undefined } });
@@ -334,4 +347,13 @@ export async function getNotifications(_request: Request, response: Response) {
     const data = await database.collection<any>("notifications").find({ userId: user._id }).sort({ createdAt: -1 }).limit(30).toArray();
     response.json({ success: true, data });
   } catch (error) { return fail(response, error, "Unable to load notifications"); }
+}
+
+export async function markNotificationsRead(_request: Request, response: Response) {
+  try {
+    const user = currentUser(response); const database = await getMongoDatabase();
+    if (!database) return response.status(503).json({ success: false, message: "The marketplace database is not connected." });
+    await database.collection<any>("notifications").updateMany({ userId: user._id, read: { $ne: true } }, { $set: { read: true, readAt: new Date() } });
+    return response.json({ success: true });
+  } catch (error) { return fail(response, error, "Unable to mark notifications as read"); }
 }

@@ -82,7 +82,7 @@ export async function reviewSellerApplication(request: Request, response: Respon
     const admin = response.locals.user as { _id: string };
     const now = new Date();
     await database.collection<any>("sellerApplications").updateOne({ _id: applicationId, status: "pending" }, { $set: { status, reviewedBy: admin._id, reviewedAt: now } });
-    await database.collection<any>("users").updateOne({ _id: application.userId }, { $set: { role: status === "approved" ? "seller" : "buyer", sellerStatus: status, businessName: application.businessName, businessDescription: application.businessDescription, updatedAt: now } });
+    await database.collection<any>("users").updateOne({ _id: application.userId }, { $set: { role: status === "approved" ? "seller" : "buyer", sellerStatus: status, businessName: application.businessName, businessDescription: application.businessDescription, payoutMethod: application.payoutMethod, updatedAt: now } });
     await database.collection<any>("notifications").insertOne({ _id: randomUUID(), userId: application.userId, type: "seller_application", title: status === "approved" ? "Seller application approved" : "Seller application update", message: status === "approved" ? "Your seller account is approved. You can now manage listings." : "Your application was not approved. Update your details and apply again.", createdAt: now, read: false });
     response.json({ success: true, status });
   } catch (error) { console.error("Unable to review seller application", error); response.status(500).json({ success: false, message: "Unable to review this application." }); }
