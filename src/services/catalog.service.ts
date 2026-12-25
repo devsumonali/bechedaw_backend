@@ -47,7 +47,7 @@ async function getDatabaseProducts(options: { featuredOnly?: boolean; search?: s
   if (!database) return null;
   const pipeline: Document[] = [
     { $match: { status: { $in: ["active", "approved"] }, ...(options.featuredOnly ? { isFeatured: true } : {}) } },
-    { $lookup: { from: "categories", localField: "category", foreignField: "_id", as: "categoryRecord" } },
+    { $lookup: { from: "categories", localField: "categoryId", foreignField: "_id", as: "categoryRecord" } },
     { $addFields: { categoryName: { $ifNull: [{ $first: "$categoryRecord.name" }, "$category"] } } },
   ];
   if (options.category) {
@@ -57,10 +57,10 @@ async function getDatabaseProducts(options: { featuredOnly?: boolean; search?: s
   if (options.search) {
     const escapedSearch = options.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const expression = { $regex: escapedSearch, $options: "i" };
-    pipeline.push({ $match: { $or: [{ title: expression }, { name: expression }, { description: expression }, { location: expression }, { categoryName: expression }] } });
+    pipeline.push({ $match: { $or: [{ title: expression }, { description: expression }, { location: expression }, { categoryName: expression }] } });
   }
   pipeline.push({ $sort: { createdAt: -1 } }, { $limit: options.limit ?? 100 });
-  const documents = await database.collection<CatalogProduct>("products").aggregate<CatalogProduct>(pipeline).toArray();
+  const documents = await database.collection<CatalogProduct>("listings").aggregate<CatalogProduct>(pipeline).toArray();
   return documents.map(asProduct);
 }
 
@@ -72,9 +72,9 @@ export async function getHomeCatalog() {
   if (!database) return { categories: sampleCategories, featuredProducts: sampleProducts, testimonials: sampleTestimonials };
 
   const categoryDocuments = await database.collection("categories").find({ isActive: { $ne: false } }).toArray();
-  const categoryCounts = await database.collection("products").aggregate<{ _id: unknown; count: number }>([
+  const categoryCounts = await database.collection("listings").aggregate<{ _id: unknown; count: number }>([
     { $match: { status: { $in: ["active", "approved"] } } },
-    { $group: { _id: "$category", count: { $sum: 1 } } },
+    { $group: { _id: "$categoryId", count: { $sum: 1 } } },
   ]).toArray();
   const counts = new Map(categoryCounts.map((entry) => [String(entry._id), entry.count]));
   const resultCategories = categoryDocuments.map((category) => ({
