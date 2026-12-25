@@ -37,7 +37,8 @@ export async function getListings(request: Request, response: Response) {
     const filter: Document = { status: { $in: listingStatuses } };
     const query = text(request.query.q ?? request.query.search, 120);
     if (query) { const rx = { $regex: escapeRegex(query), $options: "i" }; filter.$or = [{ title: rx }, { description: rx }, { location: rx }]; }
-    const minPrice = Number(request.query.minPrice); const maxPrice = Number(request.query.maxPrice);
+    const minText = text(request.query.minPrice, 20); const maxText = text(request.query.maxPrice, 20);
+    const minPrice = minText ? Number(minText) : Number.NaN; const maxPrice = maxText ? Number(maxText) : Number.NaN;
     if (Number.isFinite(minPrice) || Number.isFinite(maxPrice)) filter.price = { ...(Number.isFinite(minPrice) ? { $gte: minPrice } : {}), ...(Number.isFinite(maxPrice) ? { $lte: maxPrice } : {}) };
     const condition = text(request.query.condition, 40); if (condition && condition !== "all") filter.condition = condition;
     const location = text(request.query.location, 80); if (location) filter.location = { $regex: escapeRegex(location), $options: "i" };
