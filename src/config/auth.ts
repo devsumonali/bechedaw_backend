@@ -13,6 +13,10 @@ async function createAuth() {
         secret: process.env.BETTER_AUTH_SECRET,
         baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:4000',
         trustedOrigins: [process.env.FRONTEND_ORIGIN || 'http://localhost:3000'],
+        session: {
+            expiresIn: 60 * 60 * 24 * 30,
+            updateAge: 60 * 60 * 24,
+        },
         emailAndPassword: {
             enabled: true,
             minPasswordLength: 8,
