@@ -1,31 +1,86 @@
 # Bechedaw API
 
-Express 5 API written in TypeScript for the Bechedaw.com marketplace.
+The Express 5 and MongoDB API behind Bechedaw, a second-hand marketplace for Bangladesh. The website lives in the [bechedaw_frontend](https://github.com/devsumonali/bechedaw_frontend) repository.
+
+- **Live API:** _add the deployed URL here_
+- **Live website:** _add the deployed URL here_
+
+## What it does
+
+- Better Auth sign-up, sign-in, sessions, password reset, and optional Google sign-in, stored in MongoDB
+- JWT verification on every private route, with the role read from the database on each request
+- Three roles: `user` (buyer), `seller` (needs approval), and `admin`
+- Listing search, filters, sorting, and pagination in MongoDB
+- Item reservation during checkout, so two buyers cannot pay for the same item
+- SSLCommerz payments that are verified server to server; amounts always come from the database
+- Payment hold until delivery, refund requests, payout release, and a 3% platform fee
+- PDF receipts, in-app and email notifications, and price-drop alerts for saved items
+- Aggregation-based analytics for the buyer, seller, and admin dashboards
+- Bechedaw Assistant (Gemini), which can only recommend listings that exist in the database
 
 ## Run locally
 
+Node.js 22.6 or newer is required.
+
 ```bash
 npm install
+cp .env.example .env
+npm run seed   # optional demo content
 npm run dev
 ```
 
-Copy `.env.example` to `.env`, fill in `MONGODB_URI`, `MONGODB_DB`, and a private `BETTER_AUTH_SECRET` (at least 32 random characters), then restart the API. Authentication, registration, role-based access, and admin data require MongoDB. Without a URI, only the homepage API serves the curated sample catalog from `src/data/catalog.ts`.
+| Variable | Purpose |
+| --- | --- |
+| `MONGODB_URI`, `MONGODB_DB` | Database connection |
+| `BETTER_AUTH_SECRET` | Random secret with at least 32 characters |
+| `BETTER_AUTH_URL` | Origin that serves `/api/auth` |
+| `FRONTEND_ORIGIN` | Website origin; separate several with commas |
+| `API_PUBLIC_URL` | Public API origin for payment callbacks; defaults to `BETTER_AUTH_URL` |
+| `ADMIN_EMAIL` | The account registered with this email becomes the admin |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google sign-in; callback `<BETTER_AUTH_URL>/api/auth/callback/google` |
+| `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Optional emails; password reset needs them |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Bechedaw Assistant |
+| `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `SSLCOMMERZ_IS_SANDBOX` | Checkout; payments stay closed until these are set |
 
-To provision the first admin, set `ADMIN_EMAIL` to the email you will register with, start the API, then create that account from `/register`. That email receives the admin role on registration; public role selection can only create buyer or seller accounts. Sellers start with `sellerStatus: pending`. Optional Google OAuth requires `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from a Google OAuth client, with `http://localhost:4000/api/auth/callback/google` configured as the callback URL. Set `BETTER_AUTH_URL` to the API origin when deploying.
+SSLCommerz must be able to reach the callback address, so use a tunnel for `API_PUBLIC_URL` when you try payments on your own computer.
 
-## Homepage endpoints
+When the API starts, it creates its indexes and updates records from earlier versions, such as the old `buyer` role, to the current field values.
 
-- `GET /api/health` — service health
-- `GET /api/home` — homepage categories, listings, and testimonials
-- `GET /api/products?search=&category=&limit=` — searchable catalog results
-- Better Auth endpoints at `/api/auth/*` — email sign-up/sign-in, session, sign-out, and optional Google OAuth
-- `POST /api/auth/register-role` — role assignment after sign-up; admin assignment is restricted to `ADMIN_EMAIL`
-- `GET /api/admin/dashboard` and `GET /api/admin/:resource` — session-protected admin console data
+## Demo accounts
 
-List endpoints return JSON with a `success` flag and `data` payload. The sample catalog and sample testimonials are development data when MongoDB is not configured. MongoDB listing queries include only active or approved records, and homepage listings are limited to featured records.
+`npm run seed` adds these accounts with categories, listings, orders, payments, and reviews. It can be run again safely: it only adds what is missing.
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Admin | `admin@bechedaw.demo` | `Bechedaw123` |
+| Seller | `seller@bechedaw.demo` | `Bechedaw123` |
+| User | `user@bechedaw.demo` | `Bechedaw123` |
+
+Set `DEMO_PASSWORD` before seeding to use a different password. These accounts are public knowledge, so do not seed a database that holds real customers.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start with reload on change |
+| `npm start` | Start from the TypeScript source |
+| `npm run build` then `npm run start:prod` | Compile to `dist` and run it |
+| `npm run seed` | Add demo content |
+| `npm run typecheck` | Check types |
+
+## Endpoints
+
+| Area | Routes under `/api` |
+| --- | --- |
+| Public | `GET /health`, `/home`, `/categories`, `/listings`, `/listings/:id`; `POST /assistant`, `/contact`, `/newsletter` |
+| Auth | `/auth/*` (Better Auth) |
+| Account | `/profile`, `/notifications`, `/wishlist`, `/reviews/mine`, `/seller-application`, `/dashboard/user`, `/dashboard/seller` |
+| Orders | `/orders`, `/orders/:id`, and its `ship`, `deliver`, `cancel`, `refund`, `review`, and `receipt` actions; `/payments` |
+| Seller | `/seller/listings` (approved sellers only) |
+| Admin | `/admin/dashboard`, `users`, `sellers`, `applications`, `listings`, `categories`, `orders`, `transactions`, `reviews` |
+
+`GET /listings` accepts `q`, `category`, `minPrice`, `maxPrice`, `condition`, `location`, `sort` (`newest`, `price-low`, `price-high`, `popular`, `featured`), `page`, and `limit`.
 
 ## Main packages
 
-- Express 5, MongoDB driver, TypeScript type stripping and type checking
-- CORS, Helmet, rate limiting, NoSQL input sanitization, HPP and Morgan logging
-- dotenv
+express, mongodb, better-auth, pdfkit, helmet, cors, express-rate-limit, hpp, morgan, dotenv, typescript

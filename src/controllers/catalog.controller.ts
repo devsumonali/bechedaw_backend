@@ -1,25 +1,11 @@
-import type { Request, Response } from "express";
-import { getHomeCatalog, searchCatalog } from "../services/catalog.service.ts";
+import type { Request, Response } from 'express';
+import { requireDatabase } from '../config/database.ts';
+import { loadCategories, loadHome } from '../services/catalog.service.ts';
 
 export async function getHome(_request: Request, response: Response) {
-  try {
-    const data = await getHomeCatalog();
-    response.json({ success: true, data: { ...data, stats: { categoryCount: data.categories.length } } });
-  } catch (error) {
-    console.error("Unable to load home page content", error);
-    response.status(500).json({ success: false, message: "Unable to load home page content." });
-  }
+    response.json({ success: true, data: await loadHome(await requireDatabase()) });
 }
 
-export async function getProducts(request: Request, response: Response) {
-  try {
-    const search = String(request.query.search ?? "").trim().toLowerCase();
-    const category = String(request.query.category ?? "").trim().toLowerCase();
-    const limit = Math.min(Math.max(Number(request.query.limit ?? 100) || 100, 1), 100);
-    const data = await searchCatalog(search, category, limit);
-    response.json({ success: true, data, total: data.length });
-  } catch (error) {
-    console.error("Unable to search products", error);
-    response.status(500).json({ success: false, message: "Unable to search products." });
-  }
+export async function getCategories(_request: Request, response: Response) {
+    response.json({ success: true, data: await loadCategories(await requireDatabase()) });
 }
