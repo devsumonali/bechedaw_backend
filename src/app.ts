@@ -3,12 +3,12 @@ import { toNodeHandler } from 'better-auth/node';
 import cors from 'cors';
 import express, { type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import helmet from 'helmet';
 import { getAuth } from './config/auth.ts';
 import { frontendOrigins } from './config/env.ts';
 import { getHealth } from './controllers/health.controller.ts';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.ts';
 import { sanitizeMongoInput } from './middleware/sanitize-mongo-input.ts';
+import { serverlessMaintenance } from './middleware/serverless-maintenance.ts';
 import { accountRouter } from './routes/account.routes.ts';
 import { adminRouter } from './routes/admin.routes.ts';
 import { orderRouter } from './routes/order.routes.ts';
@@ -17,6 +17,8 @@ import { sellerRouter } from './routes/seller.routes.ts';
 import { ApiError } from './utils/api-error.ts';
 
 const require = createRequire(import.meta.url);
+// Vercel's type check picks helmet's CommonJS types for an ES import and rejects `helmet()`.
+const helmet = require('helmet') as () => RequestHandler;
 const hpp = require('hpp') as () => RequestHandler;
 const morgan = require('morgan') as (format: string) => RequestHandler;
 
@@ -44,6 +46,7 @@ app.use(
 );
 
 app.get('/api/health', getHealth);
+if (process.env.VERCEL) app.use(serverlessMaintenance);
 
 // Better Auth reads the raw request body, so it is mounted before the body parsers.
 app.all('/api/auth/{*splat}', async (request, response) => {
@@ -66,3 +69,6 @@ app.use('/api/admin', adminRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
+
+// Vercel serves the default export of this file.
+export default app;
