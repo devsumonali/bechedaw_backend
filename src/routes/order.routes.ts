@@ -13,6 +13,7 @@ import {
     updateReview,
 } from '../controllers/order.controller.ts';
 import {
+    openCallback,
     paymentCancel,
     paymentFail,
     paymentIpn,
@@ -40,3 +41,4 @@ orderRouter.post('/payments/sslcommerz/success', paymentSuccess);
 orderRouter.post('/payments/sslcommerz/fail', paymentFail);
 orderRouter.post('/payments/sslcommerz/cancel', paymentCancel);
 orderRouter.post('/payments/sslcommerz/ipn', paymentIpn);
+orderRouter.get('/payments/sslcommerz/{*splat}', openCallback);

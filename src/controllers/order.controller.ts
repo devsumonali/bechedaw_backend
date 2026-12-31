@@ -12,6 +12,7 @@ import {
     RESERVATION_MS,
     salesSummary,
 } from '../services/order.service.ts';
+import { reconcileOrder } from '../services/payment.service.ts';
 import { sendReceipt } from '../services/receipt.service.ts';
 import { ApiError, isDuplicateKey } from '../utils/api-error.ts';
 import { contains, isMobileNumber, pageOptions, pagination, startsWith, text } from '../utils/input.ts';
@@ -51,6 +52,18 @@ export async function getOrders(request: Request, response: Response) {
     const orders = database.collection('orders');
     const search = text(request.query.q, 100).replace(/^#/, '');
     if (search) filter.$or = [{ _id: startsWith(search) }, { listingTitle: contains(search) }];
+    if (!isSales) {
+        const open = await orders
+            .find({
+                buyerId: user._id,
+                status: 'pending',
+                paymentStatus: { $in: ['unpaid', 'failed'] },
+            })
+            .sort({ createdAt: -1 })
+            .limit(3)
+            .toArray();
+        await Promise.all(open.map((order) => reconcileOrder(database, String(order._id))));
+    }
     const [data, total, counts] = await Promise.all([
         orders
             .aggregate([
@@ -90,8 +103,14 @@ async function findMemberOrder(request: Request, response: Response) {
     return { database, user, order, isBuyer: order.buyerId === user._id };
 }
 
+const isOpen = (order: Document) =>
+    order.status === 'pending' && ['unpaid', 'failed'].includes(order.paymentStatus);
+
 export async function getOrder(request: Request, response: Response) {
-    const { order, isBuyer } = await findMemberOrder(request, response);
+    let { database, order, isBuyer } = await findMemberOrder(request, response);
+    // The buyer may be back before the gateway's callback, or the callback may have been lost.
+    if (isOpen(order) && (await reconcileOrder(database, order._id)) === 'paid')
+        ({ order } = await findMemberOrder(request, response));
     response.json({ success: true, data: { ...order, viewerIs: isBuyer ? 'buyer' : 'seller' } });
 }
 
@@ -127,6 +146,14 @@ export async function createOrder(request: Request, response: Response) {
         }
         if (isFresh)
             throw new ApiError(409, 'Another buyer is checking out this item. Try again shortly.');
+        const payment = held && isOpen(held) ? await reconcileOrder(database, held._id) : 'unpaid';
+        if (payment !== 'unpaid')
+            throw new ApiError(
+                409,
+                payment === 'paid'
+                    ? 'This item has just been sold.'
+                    : 'Another buyer is checking out this item. Try again shortly.',
+            );
         if (held) await cancelUnpaidOrder(database, held._id, 'Checkout expired');
         await listings.updateOne(
             { _id: listingId, reservedOrderId: listing.reservedOrderId },
@@ -245,6 +272,8 @@ export async function cancelOrder(request: Request, response: Response) {
         .collection<any>('orders')
         .findOne({ _id: id, buyerId: currentUser(response)._id });
     if (!owned) throw new ApiError(404, 'This order was not found in your account.');
+    if (isOpen(owned) && (await reconcileOrder(database, id)) === 'paid')
+        throw new ApiError(409, 'This order is already paid. Request a refund instead.');
     if (!(await cancelUnpaidOrder(database, id, 'Cancelled by buyer')))
         throw new ApiError(409, 'Only an unpaid order can be cancelled. Request a refund instead.');
     response.json({ success: true, status: 'cancelled' });

@@ -1,17 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
-import type { Db, Document } from 'mongodb';
 import { requireDatabase } from '../config/database.ts';
 import { apiUrl, frontendUrl } from '../config/env.ts';
 import { currentUser } from '../middleware/require-user.ts';
-import { notify } from '../services/notification.service.ts';
 import { RESERVATION_MS } from '../services/order.service.ts';
-import {
-    assertGatewayConfigured,
-    openSession,
-    validateTransaction,
-    type Validation,
-} from '../services/sslcommerz.service.ts';
+import { finalizeOrder, reconcileOrder, verifyPayment } from '../services/payment.service.ts';
+import { assertGatewayConfigured, openSession } from '../services/sslcommerz.service.ts';
 import { ApiError, isDuplicateKey } from '../utils/api-error.ts';
 import { text } from '../utils/input.ts';
 
@@ -28,6 +22,8 @@ export async function startPayment(request: Request, response: Response) {
         paymentStatus: { $in: ['unpaid', 'failed'] },
     });
     if (!order) throw new ApiError(409, 'This order cannot be paid. It may be paid or cancelled.');
+    if ((await reconcileOrder(database, orderId)) === 'paid')
+        throw new ApiError(409, 'This order is already paid. Reload the page to see it.');
     const listing = await database
         .collection<any>('listings')
         .findOne({ _id: order.listingId, reservedOrderId: orderId });
@@ -114,126 +110,6 @@ export async function startPayment(request: Request, response: Response) {
     response.status(201).json({ success: true, data: { redirectUrl: session.url } });
 }
 
-/** Money arrived for an order that can no longer be fulfilled, so an admin must return it. */
-async function flagForRefund(database: Db, orderId: string, reason: string) {
-    const now = new Date();
-    const order = await database.collection<any>('orders').findOneAndUpdate(
-        { _id: orderId },
-        {
-            $set: {
-                paymentStatus: 'paid',
-                paidAt: now,
-                refundRequest: { status: 'requested', reason, requestedAt: now, automatic: true },
-                updatedAt: now,
-            },
-        },
-        { returnDocument: 'after' },
-    );
-    await notify(order?.buyerId, {
-        type: 'refund_requested',
-        title: 'Your payment will be refunded',
-        message: 'The item was no longer available when your payment arrived. A refund is queued.',
-        link: `/dashboard/orders/${orderId}`,
-    });
-}
-
-async function confirmPayment(database: Db, payment: Document, validation: Validation) {
-    const now = new Date();
-    const method =
-        validation.card_type?.split('-')[0]?.trim() || validation.card_brand || 'SSLCommerz';
-    const paidFields = {
-        method,
-        gatewayResponse: {
-            status: validation.status,
-            valId: validation.val_id,
-            bankTransactionId: validation.bank_tran_id,
-            cardType: validation.card_type,
-            cardIssuer: validation.card_issuer,
-            transactionDate: validation.tran_date,
-            riskLevel: validation.risk_level,
-        },
-        validatedAt: now,
-        updatedAt: now,
-    };
-    try {
-        // Matching on the status makes the success redirect and the IPN safe to run together:
-        // only the first one changes the record, and the other stops here.
-        const paid = await database
-            .collection<any>('payments')
-            .updateOne(
-                { _id: payment._id, status: { $in: ['pending', 'failed'] } },
-                { $set: { ...paidFields, status: 'paid', settlementStatus: 'held' } },
-            );
-        if (!paid.modifiedCount) return finalizeOrder(database, payment.orderId);
-    } catch (error) {
-        if (!isDuplicateKey(error)) throw error;
-        // A different transaction already paid for this order. Keep the evidence for a refund.
-        await database.collection<any>('payments').updateOne(
-            { _id: payment._id },
-            {
-                $set: {
-                    ...paidFields,
-                    status: 'failed',
-                    failureReason: 'Duplicate payment. Refund this transaction at the gateway.',
-                },
-            },
-        );
-        console.error(`Duplicate payment received for order ${payment.orderId}`);
-        return 'duplicate';
-    }
-    return finalizeOrder(database, payment.orderId);
-}
-
-/**
- * Moves a paid order forward. It is safe to call more than once, so a repeated callback can
- * finish the job if the server stopped between recording the payment and updating the order.
- */
-async function finalizeOrder(database: Db, orderId: string) {
-    const now = new Date();
-    const order = await database.collection<any>('orders').findOneAndUpdate(
-        {
-            _id: orderId,
-            status: 'pending',
-            paymentStatus: { $in: ['unpaid', 'failed'] },
-        },
-        { $set: { status: 'confirmed', paymentStatus: 'paid', paidAt: now, updatedAt: now } },
-        { returnDocument: 'after' },
-    );
-    if (!order) {
-        const current = await database.collection<any>('orders').findOne({ _id: orderId });
-        if (['paid', 'refunded'].includes(current?.paymentStatus)) return 'success';
-        await flagForRefund(database, orderId, 'Payment arrived after the order closed.');
-        return 'late';
-    }
-    const sold = await database.collection<any>('listings').updateOne(
-        { _id: order.listingId, reservedOrderId: order._id },
-        {
-            $set: { status: 'sold', isFeatured: false, soldAt: now, updatedAt: now },
-            $unset: { reservedOrderId: '' },
-        },
-    );
-    if (!sold.modifiedCount) {
-        await flagForRefund(database, order._id, 'The listing was no longer reserved.');
-        return 'late';
-    }
-    const title = order.listingTitle ?? 'your item';
-    await Promise.all([
-        notify(order.buyerId, {
-            type: 'payment_success',
-            title: 'Payment successful',
-            message: `Your payment for ${title} is confirmed. The seller will prepare the shipment.`,
-            link: `/dashboard/orders/${order._id}`,
-        }),
-        notify(order.sellerId, {
-            type: 'order_placed',
-            title: 'You have a new order',
-            message: `A buyer paid for ${title}. Prepare the shipment and mark it as shipped.`,
-            link: `/dashboard/seller/sales/${order._id}`,
-        }),
-    ]);
-    return 'success';
-}
-
 /** Verifies a callback with the gateway and returns the result to show. */
 async function processCallback(request: Request) {
     const transactionId = text(request.body?.tran_id, 60);
@@ -246,19 +122,18 @@ async function processCallback(request: Request) {
     if (payment.status === 'refunded') return { result: 'success', orderId };
     if (payment.status === 'paid')
         return { result: await finalizeOrder(database, orderId), orderId };
-    const validation = await validateTransaction(validationId);
-    const isValid =
-        ['VALID', 'VALIDATED'].includes(String(validation.status)) &&
-        validation.tran_id === transactionId &&
-        Math.abs(Number(validation.amount) - Number(payment.amount)) < 0.01 &&
-        validation.currency === 'BDT';
-    if (!isValid) return { result: 'invalid', orderId };
-    return { result: await confirmPayment(database, payment, validation), orderId };
+    return { result: await verifyPayment(database, payment, validationId), orderId };
 }
 
-function redirectToResult(response: Response, status: string, orderId?: string) {
-    const query = new URLSearchParams({ status, ...(orderId ? { order: orderId } : {}) });
-    response.redirect(303, `${frontendUrl()}/checkout/result?${query}`);
+function redirectToResult(response: Response, result: string, orderId?: string) {
+    const query = orderId ? `?${new URLSearchParams({ order: orderId })}` : '';
+    response.redirect(303, `${frontendUrl()}/payment/${result}${query}`);
+}
+
+/** The gateway always posts. This is for a person who opens or reloads a callback address. */
+export function openCallback(request: Request, response: Response) {
+    const result = request.path.split('/').pop();
+    redirectToResult(response, result === 'fail' || result === 'cancel' ? result : 'invalid');
 }
 
 export async function paymentSuccess(request: Request, response: Response) {

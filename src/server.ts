@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { app } from './app.ts';
 import { getMongoDatabase, prepareDatabase } from './config/database.ts';
-import { expireAbandonedOrders } from './services/order.service.ts';
+import { settleOpenOrders } from './services/payment.service.ts';
 
 const port = Number(process.env.PORT ?? 4000);
 
@@ -10,11 +10,11 @@ void prepareDatabase().catch((error) =>
     console.error('The MongoDB database could not be prepared', error),
 );
 
-// Give back items from checkouts that were opened and never paid.
+// Confirm payments whose callback was lost, and give back items that were never paid for.
 setInterval(async () => {
     try {
         const database = await getMongoDatabase();
-        if (database) await expireAbandonedOrders(database);
+        if (database) await settleOpenOrders(database);
     } catch (error) {
         console.error('Abandoned orders could not be expired', error);
     }

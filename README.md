@@ -2,8 +2,8 @@
 
 The Express 5 and MongoDB API behind Bechedaw, a second-hand marketplace for Bangladesh. The website lives in the [bechedaw_frontend](https://github.com/devsumonali/bechedaw_frontend) repository.
 
-- **Live API:** _add the deployed URL here_
-- **Live website:** _add the deployed URL here_
+- **Live API:** https://bechedaw-backend-ochre.vercel.app
+- **Live website:** https://bechedaw-frontend-three.vercel.app
 
 ## What it does
 

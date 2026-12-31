@@ -161,20 +161,3 @@ export async function cancelUnpaidOrder(database: Db, orderId: string, reason: s
     await releaseListing(database, orderId);
     return true;
 }
-
-/** Cancels unpaid orders an hour after their last activity, well after the gateway page closes. */
-export async function expireAbandonedOrders(database: Db) {
-    const abandoned = await database
-        .collection<any>('orders')
-        .find(
-            {
-                status: 'pending',
-                paymentStatus: { $in: ['unpaid', 'failed'] },
-                updatedAt: { $lt: new Date(Date.now() - 3 * RESERVATION_MS) },
-            },
-            { projection: { _id: 1 } },
-        )
-        .limit(100)
-        .toArray();
-    for (const order of abandoned) await cancelUnpaidOrder(database, order._id, 'Checkout expired');
-}

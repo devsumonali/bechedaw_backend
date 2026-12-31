@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { getMongoDatabase, prepareDatabase } from '../config/database.ts';
-import { expireAbandonedOrders } from '../services/order.service.ts';
+import { settleOpenOrders } from '../services/payment.service.ts';
 
 const INTERVAL_MS = 5 * 60 * 1000;
 let prepared = false;
@@ -12,7 +12,7 @@ async function runMaintenance() {
         prepared = true;
     }
     const database = await getMongoDatabase();
-    if (database) await expireAbandonedOrders(database);
+    if (database) await settleOpenOrders(database);
 }
 
 /**

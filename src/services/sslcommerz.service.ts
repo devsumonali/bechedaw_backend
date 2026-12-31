@@ -18,6 +18,9 @@ function credentials() {
 
 export const assertGatewayConfigured = () => void credentials();
 
+export const gatewayConfigured = () =>
+    Boolean(process.env.SSLCOMMERZ_STORE_ID?.trim() && process.env.SSLCOMMERZ_STORE_PASSWORD?.trim());
+
 export async function openSession(fields: Record<string, string>) {
     const response = await fetch(`${baseUrl()}/gwprocess/v4/api.php`, {
         method: 'POST',
@@ -60,6 +63,23 @@ export async function validateTransaction(validationId: string) {
     const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
     if (!response.ok) throw new Error(`SSLCommerz validation returned ${response.status}.`);
     return (await response.json()) as Validation;
+}
+
+/** Looks a transaction up by our own id. Returns its validation id when it was paid. */
+export async function findPaidValidationId(transactionId: string) {
+    const url = new URL(`${baseUrl()}/validator/api/merchantTransIDvalidationAPI.php`);
+    url.search = new URLSearchParams({
+        ...credentials(),
+        tran_id: transactionId,
+        format: 'json',
+    }).toString();
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error(`SSLCommerz lookup returned ${response.status}.`);
+    const result = (await response.json()) as { APIConnect?: string; element?: Validation[] };
+    if (result.APIConnect !== 'DONE')
+        throw new Error(`SSLCommerz lookup failed: ${result.APIConnect}`);
+    return result.element?.find((item) => ['VALID', 'VALIDATED'].includes(String(item.status)))
+        ?.val_id;
 }
 
 export async function requestRefund(input: {
