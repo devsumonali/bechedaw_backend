@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import type { Document } from 'mongodb';
 import { requireDatabase } from '../config/database.ts';
 import { currentUser } from '../middleware/require-user.ts';
+import { sellerListingCounts } from '../services/analytics.service.ts';
 import {
     buildListingFilter,
     listingCardStages,
@@ -118,13 +119,14 @@ export async function getListingDetails(request: Request, response: Response) {
 export async function getSellerListings(request: Request, response: Response) {
     const database = await requireDatabase();
     const { page, limit, skip } = pageOptions(request, 10);
-    const filter: Document = { sellerId: currentUser(response)._id, deletedAt: { $exists: false } };
+    const sellerId = currentUser(response)._id;
+    const filter: Document = { sellerId, deletedAt: { $exists: false } };
     const status = text(request.query.status, 20);
     if (status) filter.status = status === 'approved' ? { $in: ['approved', 'active'] } : status;
     const search = text(request.query.q, 100);
     if (search) filter.title = contains(search);
     const listings = database.collection('listings');
-    const [data, total] = await Promise.all([
+    const [data, total, counts] = await Promise.all([
         listings
             .aggregate([
                 { $match: filter },
@@ -132,14 +134,25 @@ export async function getSellerListings(request: Request, response: Response) {
                 { $skip: skip },
                 { $limit: limit },
                 {
+                    $lookup: {
+                        from: 'categories',
+                        localField: 'categoryId',
+                        foreignField: '_id',
+                        as: 'category',
+                    },
+                },
+                {
                     $project: {
                         title: 1,
+                        category: { $ifNull: [{ $first: '$category.name' }, 'Other'] },
+                        condition: 1,
                         price: 1,
                         status: 1,
                         views: 1,
                         createdAt: 1,
                         isFeatured: 1,
                         isHidden: 1,
+                        isPaused: 1,
                         rejectionReason: 1,
                         image: { $first: '$images' },
                     },
@@ -147,8 +160,9 @@ export async function getSellerListings(request: Request, response: Response) {
             ])
             .toArray(),
         listings.countDocuments(filter),
+        sellerListingCounts(database, sellerId),
     ]);
-    response.json({ success: true, data, pagination: pagination(page, limit, total) });
+    response.json({ success: true, data, counts, pagination: pagination(page, limit, total) });
 }
 
 async function ownListing(request: Request, response: Response) {
@@ -220,6 +234,27 @@ export async function updateListing(request: Request, response: Response) {
     if (!result.matchedCount)
         throw new ApiError(409, 'A buyer is checking out this item. Try again in a few minutes.');
     response.json({ success: true, data: { _id: listing._id, status: 'pending' } });
+}
+
+/** Takes a live listing off the marketplace, or puts it back, without another review. */
+export async function setListingPause(request: Request, response: Response) {
+    const { database, listing, openOrders } = await ownListing(request, response);
+    const isPaused = request.body?.isPaused === true;
+    if (openOrders) throw new ApiError(409, 'A buyer has ordered this item.');
+    const result = await database.collection<any>('listings').updateOne(
+        {
+            _id: listing._id,
+            sellerId: listing.sellerId,
+            status: { $in: ['approved', 'active'] },
+            reservedOrderId: { $exists: false },
+        },
+        isPaused
+            ? { $set: { isPaused: true, updatedAt: new Date() } }
+            : { $unset: { isPaused: '' }, $set: { updatedAt: new Date() } },
+    );
+    if (!result.matchedCount)
+        throw new ApiError(409, 'Only a live listing that nobody is buying can be paused.');
+    response.json({ success: true, isPaused });
 }
 
 export async function deleteListing(request: Request, response: Response) {

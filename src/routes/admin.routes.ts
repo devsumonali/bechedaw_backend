@@ -5,6 +5,7 @@ import { requireRoles } from '../middleware/require-user.ts';
 export const adminRouter = Router();
 adminRouter.use(requireRoles('admin'));
 adminRouter.get('/dashboard', admin.getAdminDashboard);
+adminRouter.get('/counts', admin.getAdminCounts);
 
 adminRouter.get('/users', admin.listUsers);
 adminRouter.get('/users/:id', admin.getUser);

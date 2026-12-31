@@ -220,7 +220,7 @@ export async function askGemini(
 ): Promise<Reply | null> {
     const key = process.env.GEMINI_API_KEY?.trim();
     if (!key) return null;
-    const model = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+    const model = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
     const data = {
         exactMatch: context.isExact,
         categories: context.categories.map((category) => category.name),

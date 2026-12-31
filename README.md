@@ -36,7 +36,6 @@ npm run dev
 | `BETTER_AUTH_URL` | Origin that serves `/api/auth` |
 | `FRONTEND_ORIGIN` | Website origin; separate several with commas |
 | `API_PUBLIC_URL` | Public API origin for payment callbacks; defaults to `BETTER_AUTH_URL` |
-| `ADMIN_EMAIL` | The account registered with this email becomes the admin |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google sign-in; callback `<BETTER_AUTH_URL>/api/auth/callback/google` |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Optional emails; password reset needs them |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Bechedaw Assistant |
@@ -45,6 +44,14 @@ npm run dev
 SSLCommerz must be able to reach the callback address, so use a tunnel for `API_PUBLIC_URL` when you try payments on your own computer.
 
 When the API starts, it creates its indexes and updates records from earlier versions, such as the old `buyer` role, to the current field values.
+
+## Create an admin
+
+Registration only creates buyers and sellers. To make an admin, register an account with **Buy**, then run:
+
+```bash
+npm run make-admin -- someone@example.com
+```
 
 ## Demo accounts
 

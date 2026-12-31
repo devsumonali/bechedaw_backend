@@ -18,6 +18,8 @@ export type PlatformUser = {
     address?: string;
     businessName?: string;
     businessDescription?: string;
+    payoutMethod?: string;
+    payoutAccount?: string;
     wishlist?: string[];
     createdAt?: Date;
 };

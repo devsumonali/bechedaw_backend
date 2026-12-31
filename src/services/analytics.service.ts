@@ -39,6 +39,23 @@ const listingStatusStages: Document[] = [
 const toCounts = (rows: Document[]): Record<string, number> =>
     Object.fromEntries(rows.map((row) => [String(row._id), Number(row.count)]));
 
+/** How many listings one seller has in each state. */
+export async function sellerListingCounts(database: Db, sellerId: string) {
+    const counts = toCounts(
+        await database
+            .collection('listings')
+            .aggregate([{ $match: { sellerId } }, ...listingStatusStages])
+            .toArray(),
+    );
+    return {
+        total: Object.values(counts).reduce((sum, count) => sum + count, 0),
+        active: counts.active ?? 0,
+        pending: counts.pending ?? 0,
+        sold: counts.sold ?? 0,
+        rejected: counts.rejected ?? 0,
+    };
+}
+
 const monthlyOrders = (match: Document, dateField = 'createdAt'): Document[] => [
     { $match: { ...match, [dateField]: { $gte: since() } } },
     {
@@ -55,11 +72,23 @@ const recentOrderStages: Document[] = [
     { $sort: { createdAt: -1 } },
     { $limit: 5 },
     ...lookupUser('buyerId', 'buyer', { name: 1 }),
+    ...lookupUser('sellerId', 'seller', { name: 1, businessName: 1 }),
+    {
+        $lookup: {
+            from: 'listings',
+            localField: 'listingId',
+            foreignField: '_id',
+            pipeline: [{ $project: { image: { $first: '$images' } } }],
+            as: 'listing',
+        },
+    },
     {
         $project: {
             listingId: 1,
             listingTitle: { $ifNull: ['$listingTitle', 'Marketplace item'] },
+            listingImage: { $first: '$listing.image' },
             buyerName: { $ifNull: ['$buyer.name', 'Former member'] },
+            sellerName: { $ifNull: [storeName('seller'), 'Former seller'] },
             amount: 1,
             status: 1,
             paymentStatus: 1,
@@ -128,11 +157,8 @@ export async function buyerAnalytics(database: Db, userId: string) {
 
 export async function sellerAnalytics(database: Db, sellerId: string) {
     const orders = database.collection('orders');
-    const [statuses, totals, monthly, categories, recentOrders, rating] = await Promise.all([
-        database
-            .collection('listings')
-            .aggregate([{ $match: { sellerId } }, ...listingStatusStages])
-            .toArray(),
+    const [listings, totals, monthly, recentOrders, rating] = await Promise.all([
+        sellerListingCounts(database, sellerId),
         orders
             .aggregate([
                 { $match: { sellerId, paymentStatus: { $in: ['paid', 'refunded'] } } },
@@ -149,31 +175,6 @@ export async function sellerAnalytics(database: Db, sellerId: string) {
             ])
             .next(),
         orders.aggregate(monthlyOrders({ sellerId, paymentStatus: 'paid' })).toArray(),
-        database
-            .collection('listings')
-            .aggregate([
-                { $match: { sellerId, deletedAt: { $exists: false } } },
-                { $group: { _id: '$categoryId', count: { $sum: 1 }, views: { $sum: '$views' } } },
-                {
-                    $lookup: {
-                        from: 'categories',
-                        localField: '_id',
-                        foreignField: '_id',
-                        as: 'category',
-                    },
-                },
-                {
-                    $project: {
-                        _id: 0,
-                        name: { $ifNull: [{ $first: '$category.name' }, 'Other'] },
-                        count: 1,
-                        views: 1,
-                    },
-                },
-                { $sort: { count: -1, name: 1 } },
-                { $limit: 5 },
-            ])
-            .toArray(),
         orders
             .aggregate([
                 { $match: { sellerId, paymentStatus: { $in: ['paid', 'refunded'] } } },
@@ -188,23 +189,50 @@ export async function sellerAnalytics(database: Db, sellerId: string) {
             ])
             .next(),
     ]);
-    const listings = toCounts(statuses);
     return {
-        listings: {
-            total: Object.values(listings).reduce((sum, count) => sum + count, 0),
-            active: listings.active ?? 0,
-            pending: listings.pending ?? 0,
-            sold: listings.sold ?? 0,
-            rejected: listings.rejected ?? 0,
-        },
+        listings,
         totalOrders: totals?.orders ?? 0,
         totalRevenue: totals?.revenue ?? 0,
         pendingShipments: totals?.toShip ?? 0,
         rating: rating?.average ?? 0,
         reviewCount: rating?.count ?? 0,
         monthly: fillMonths(monthly, ['orders', 'revenue']),
-        categories,
         recentOrders,
+    };
+}
+
+/** What is waiting for the admin team, shown in the admin menu and on the filter tabs. */
+export async function adminCounts(database: Db) {
+    const total = (name: string, filter: Document) =>
+        database.collection(name).countDocuments(filter);
+    const kept = { deletedAt: { $exists: false } };
+    const [
+        pendingApplications,
+        rejectedApplications,
+        approvedSellers,
+        pendingListings,
+        activeListings,
+        refundRequests,
+    ] = await Promise.all([
+        total('sellerApplications', { status: 'pending' }),
+        total('sellerApplications', { status: 'rejected' }),
+        total('users', {
+            role: 'seller',
+            sellerStatus: 'approved',
+            isBanned: { $ne: true },
+            isSuspended: { $ne: true },
+        }),
+        total('listings', { ...kept, status: 'pending' }),
+        total('listings', { ...kept, status: { $in: ['approved', 'active'] } }),
+        total('orders', { 'refundRequest.status': 'requested' }),
+    ]);
+    return {
+        pendingApplications,
+        rejectedApplications,
+        approvedSellers,
+        pendingListings,
+        activeListings,
+        refundRequests,
     };
 }
 

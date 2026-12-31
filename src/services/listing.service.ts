@@ -6,10 +6,11 @@ import { notify } from './notification.service.ts';
 
 export const conditions = ['new', 'like-new', 'used', 'refurbished'];
 
-/** Only approved listings that have not been hidden may ever be seen or bought by the public. */
+/** Only approved listings that are not hidden by an admin or paused by the seller may ever be seen or bought by the public. */
 export const publicListing: Document = {
     status: { $in: ['approved', 'active'] },
     isHidden: { $ne: true },
+    isPaused: { $ne: true },
 };
 
 /** Adds the category name, store name, and seller rating that a listing card displays. */
@@ -86,6 +87,9 @@ export async function buildListingFilter(database: Db, query: Record<string, unk
     const location = text(query.location, 80);
     if (location) filter.location = contains(location);
 
+    const seller = text(query.seller, 100);
+    if (seller) filter.sellerId = seller;
+
     const category = text(query.category, 100);
     if (category) {
         const record = await database.collection<any>('categories').findOne({
@@ -118,7 +122,7 @@ export async function parseListing(database: Db, body: Record<string, unknown> =
     if (!conditions.includes(condition)) throw new ApiError(400, 'Choose the item condition.');
     if (location.length < 2) throw new ApiError(400, 'Enter the item location.');
     if (!images.length) throw new ApiError(400, 'Add at least one photo.');
-    if (images.length > 8) throw new ApiError(400, 'A listing can have up to 8 photos.');
+    if (images.length > 6) throw new ApiError(400, 'A listing can have up to 6 photos.');
     if (images.some((image) => image.length > 1_500_000 || !isImage(image)))
         throw new ApiError(400, 'Photos must be PNG, JPEG, or WebP files under 1 MB each.');
     const category = await database

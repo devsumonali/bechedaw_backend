@@ -69,6 +69,66 @@ export const orderViewStages: Document[] = [
     },
 ];
 
+/** How many purchases a buyer has in each state. */
+export async function purchaseCounts(database: Db, buyerId: string) {
+    const rows = await database
+        .collection('orders')
+        .aggregate([
+            { $match: { buyerId } },
+            { $group: { _id: '$status', count: { $sum: 1 } } },
+        ])
+        .toArray();
+    const counts: Record<string, number> = { total: 0 };
+    for (const row of rows) {
+        counts[String(row._id)] = Number(row.count);
+        counts.total += Number(row.count);
+    }
+    return counts;
+}
+
+/** The totals above a seller's sales, and what is cleared but not yet sent to the seller. */
+export async function salesSummary(database: Db, sellerId: string) {
+    const orders = database.collection('orders');
+    const [statuses, cleared] = await Promise.all([
+        orders
+            .aggregate([
+                { $match: { sellerId, paymentStatus: 'paid' } },
+                { $group: { _id: '$status', count: { $sum: 1 } } },
+            ])
+            .toArray(),
+        orders
+            .aggregate([
+                { $match: { sellerId, paymentStatus: 'paid', status: 'delivered' } },
+                {
+                    $lookup: {
+                        from: 'payments',
+                        localField: '_id',
+                        foreignField: 'orderId',
+                        pipeline: [
+                            { $match: { status: 'paid', settlementStatus: 'ready_for_payout' } },
+                            { $project: { amount: 1 } },
+                        ],
+                        as: 'payment',
+                    },
+                },
+                { $unwind: '$payment' },
+                { $project: { amount: '$payment.amount' } },
+            ])
+            .toArray(),
+    ]);
+    const count = (status: string) =>
+        Number(statuses.find((row) => row._id === status)?.count ?? 0);
+    return {
+        confirmed: count('confirmed'),
+        shipped: count('shipped'),
+        delivered: count('delivered'),
+        availablePayout: cleared.reduce(
+            (sum, row) => sum + settlement(Number(row.amount)).payout,
+            0,
+        ),
+    };
+}
+
 export async function releaseListing(database: Db, orderId: string) {
     await database
         .collection<any>('listings')

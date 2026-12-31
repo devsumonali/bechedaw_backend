@@ -10,6 +10,7 @@ import {
     getOrders,
     getPayments,
     shipOrder,
+    updateReview,
 } from '../controllers/order.controller.ts';
 import {
     paymentCancel,
@@ -30,6 +31,7 @@ orderRouter.patch('/orders/:id/deliver', requireMember, deliverOrder);
 orderRouter.patch('/orders/:id/cancel', requireMember, cancelOrder);
 orderRouter.post('/orders/:id/refund', requireMember, askForRefund);
 orderRouter.post('/orders/:id/review', requireMember, createReview);
+orderRouter.patch('/reviews/:id', requireMember, updateReview);
 
 orderRouter.get('/payments', requireMember, getPayments);
 orderRouter.post('/payments', requireMember, startPayment);

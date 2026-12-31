@@ -8,11 +8,13 @@ import { notify } from '../services/notification.service.ts';
 import {
     cancelUnpaidOrder,
     orderViewStages,
+    purchaseCounts,
     RESERVATION_MS,
+    salesSummary,
 } from '../services/order.service.ts';
 import { sendReceipt } from '../services/receipt.service.ts';
 import { ApiError, isDuplicateKey } from '../utils/api-error.ts';
-import { pageOptions, pagination, text } from '../utils/input.ts';
+import { contains, isMobileNumber, pageOptions, pagination, startsWith, text } from '../utils/input.ts';
 
 const orderLink = (role: 'buyer' | 'seller', id: string) =>
     role === 'buyer' ? `/dashboard/orders/${id}` : `/dashboard/seller/sales/${id}`;
@@ -23,7 +25,7 @@ function parseShipping(body: Document = {}) {
     const city = text(body.shippingCity, 80);
     const street = text(body.shippingStreet, 300);
     if (name.length < 2) throw new ApiError(400, 'Enter the name of the person receiving this.');
-    if (!/^(?:\+?88)?01[3-9]\d{8}$/.test(phone.replace(/[\s-]/g, '')))
+    if (!isMobileNumber(phone))
         throw new ApiError(400, 'Enter a valid Bangladeshi mobile number.');
     if (street.length < 8 || city.length < 2)
         throw new ApiError(400, 'Enter a complete delivery address.');
@@ -47,7 +49,9 @@ export async function getOrders(request: Request, response: Response) {
     const status = text(request.query.status, 20);
     if (status) filter.status = status;
     const orders = database.collection('orders');
-    const [data, total] = await Promise.all([
+    const search = text(request.query.q, 100).replace(/^#/, '');
+    if (search) filter.$or = [{ _id: startsWith(search) }, { listingTitle: contains(search) }];
+    const [data, total, counts] = await Promise.all([
         orders
             .aggregate([
                 { $match: filter },
@@ -58,8 +62,9 @@ export async function getOrders(request: Request, response: Response) {
             ])
             .toArray(),
         orders.countDocuments(filter),
+        isSales ? salesSummary(database, user._id) : purchaseCounts(database, user._id),
     ]);
-    response.json({ success: true, data, pagination: pagination(page, limit, total) });
+    response.json({ success: true, data, counts, pagination: pagination(page, limit, total) });
 }
 
 /** Loads an order only when the signed-in member is its buyer or seller. */
@@ -279,15 +284,31 @@ export async function askForRefund(request: Request, response: Response) {
     response.json({ success: true, refundRequest: order.refundRequest });
 }
 
+function parseReview(body: Document = {}) {
+    const rating = Number(body.rating);
+    const comment = text(body.comment, 2000);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5)
+        throw new ApiError(400, 'Choose a rating from 1 to 5 stars.');
+    if (comment.length < 8) throw new ApiError(400, 'Write at least 8 characters.');
+    return { rating, comment };
+}
+
+export async function updateReview(request: Request, response: Response) {
+    const database = await requireDatabase();
+    const review = await database.collection<any>('reviews').findOneAndUpdate(
+        { _id: text(request.params.id, 100), reviewerId: currentUser(response)._id },
+        { $set: { ...parseReview(request.body), updatedAt: new Date() } },
+        { returnDocument: 'after' },
+    );
+    if (!review) throw new ApiError(404, 'This review was not found in your account.');
+    response.json({ success: true, data: review });
+}
+
 export async function createReview(request: Request, response: Response) {
     const database = await requireDatabase();
     const user = currentUser(response);
     const orderId = text(request.params.id, 100);
-    const rating = Number(request.body?.rating);
-    const comment = text(request.body?.comment, 2000);
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5)
-        throw new ApiError(400, 'Choose a rating from 1 to 5 stars.');
-    if (comment.length < 8) throw new ApiError(400, 'Write at least 8 characters.');
+    const { rating, comment } = parseReview(request.body);
     const order = await database
         .collection<any>('orders')
         .findOne({ _id: orderId, buyerId: user._id, status: 'delivered', paymentStatus: 'paid' });

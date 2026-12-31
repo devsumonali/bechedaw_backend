@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import type { Db, Document } from 'mongodb';
 import { requireDatabase } from '../config/database.ts';
 import { currentUser } from '../middleware/require-user.ts';
-import { adminAnalytics } from '../services/analytics.service.ts';
+import { adminAnalytics, adminCounts } from '../services/analytics.service.ts';
 import { announcePriceDrop, listingSort, publicListing } from '../services/listing.service.ts';
 import { notify } from '../services/notification.service.ts';
 import { orderViewStages, settlement } from '../services/order.service.ts';
@@ -69,6 +69,10 @@ function dateRange(request: Request): Document {
 
 export async function getAdminDashboard(_request: Request, response: Response) {
     response.json({ success: true, data: await adminAnalytics(await requireDatabase()) });
+}
+
+export async function getAdminCounts(_request: Request, response: Response) {
+    response.json({ success: true, data: await adminCounts(await requireDatabase()) });
 }
 
 /* ---------- Users and sellers ---------- */

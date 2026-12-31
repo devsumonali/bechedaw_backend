@@ -9,7 +9,14 @@ export const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/
 
 export const contains = (value: string) => ({ $regex: escapeRegex(value), $options: 'i' });
 
+export const startsWith = (value: string) => ({ $regex: `^${escapeRegex(value)}`, $options: 'i' });
+
 export const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
+export const isPhone = (value: string) => /^\+?[\d\s-]{7,20}$/.test(value);
+
+export const isMobileNumber = (value: string) =>
+    /^(?:\+?88)?01[3-9]\d{8}$/.test(value.replace(/[\s-]/g, ''));
 
 /** Accepts an http(s) URL, a picture that ships with the website, or a PNG/JPEG/WebP data URL. */
 export const isImage = (value: string) =>

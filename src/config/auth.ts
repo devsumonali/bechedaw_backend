@@ -4,7 +4,7 @@ import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { jwt } from 'better-auth/plugins/jwt';
 import { emailConfigured, sendEmail } from '../services/notification.service.ts';
-import { isImage } from '../utils/input.ts';
+import { isImage, isPhone } from '../utils/input.ts';
 import { userFilter } from '../utils/users.ts';
 import { getMongoClient, getMongoDatabase } from './database.ts';
 import { authUrl, frontendOrigins, usesCrossSiteCookies } from './env.ts';
@@ -58,7 +58,8 @@ async function createAuth() {
                 sellerStatus: { type: 'string', required: false, input: false },
                 isBanned: { type: 'boolean', required: false, defaultValue: false, input: false },
                 isSuspended: { type: 'boolean', required: false, input: false },
-                phone: { type: 'string', required: false, input: false },
+                // The sign-up form sends this one. The hook below checks its format.
+                phone: { type: 'string', required: false },
                 address: { type: 'string', required: false, input: false },
             },
         },
@@ -73,6 +74,13 @@ async function createAuth() {
                 : {},
         hooks: {
             before: createAuthMiddleware(async (ctx) => {
+                if (ctx.path === '/sign-up/email' || ctx.path === '/update-user') {
+                    const phone = ctx.body?.phone;
+                    if (phone && (typeof phone !== 'string' || !isPhone(phone.trim())))
+                        throw new APIError('BAD_REQUEST', {
+                            message: 'Enter a valid phone number.',
+                        });
+                }
                 if (ctx.path === '/sign-up/email') {
                     if (String(ctx.body?.name ?? '').trim().length < 2)
                         throw new APIError('BAD_REQUEST', { message: 'Enter your full name.' });
@@ -87,25 +95,24 @@ async function createAuth() {
                             message: 'Profile image must be a PNG, JPEG, or WebP under 1.5 MB.',
                         });
                 }
-                if (ctx.path === '/reset-password' && !isStrongPassword(ctx.body?.newPassword))
+                if (
+                    ['/reset-password', '/change-password'].includes(ctx.path) &&
+                    !isStrongPassword(ctx.body?.newPassword)
+                )
                     throw new APIError('BAD_REQUEST', { message: PASSWORD_RULE });
             }),
         },
         databaseHooks: {
             user: {
                 create: {
-                    // The role is decided here, on the server, in the same write that creates the
-                    // account. The browser can only ask to buy or sell; it can never ask for admin.
+                    // The role follows the Buy or Sell choice and is saved with the new account.
+                    // Registration never creates an admin; `npm run make-admin` does that.
                     before: async (user, ctx) => {
-                        const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-                        const isAdmin = Boolean(
-                            adminEmail && user.email.toLowerCase() === adminEmail,
-                        );
-                        const isSeller = !isAdmin && ctx?.body?.accountType === 'seller';
+                        const isSeller = ctx?.body?.accountType === 'seller';
                         return {
                             data: {
                                 ...user,
-                                role: isAdmin ? 'admin' : isSeller ? 'seller' : 'user',
+                                role: isSeller ? 'seller' : 'user',
                                 ...(isSeller ? { sellerStatus: 'pending' } : {}),
                                 phone: String(ctx?.body?.phone ?? '').trim().slice(0, 32),
                                 isBanned: false,
